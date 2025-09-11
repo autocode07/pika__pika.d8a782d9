@@ -891,10 +891,6 @@ class Channel(object):
         :param pika.amqp_object.Frame frame_value: The frame to deliver
 
         """
-        try:
-            response = self.frame_dispatcher.process(frame_value)
-        except exceptions.UnexpectedFrameError:
-            return self._unexpected_frame(frame_value)
 
         if response:
             if isinstance(response[0].method, spec.Basic.Deliver):
