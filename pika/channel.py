@@ -974,7 +974,6 @@ class Channel(object):
         :type body: str or unicode
 
         """
-        consumer_tag = method_frame.method.consumer_tag
         if consumer_tag in self._cancelled:
             if self.is_open and consumer_tag not in self._consumers_with_noack:
                 self.basic_reject(method_frame.method.delivery_tag)
