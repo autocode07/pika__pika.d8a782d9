@@ -137,58 +137,6 @@ class Channel(object):
         """
         self.callbacks.add(self.channel_number, '_on_return', callback, False)
 
-    def basic_ack(self, delivery_tag=0, multiple=False):
-        """Acknowledge one or more messages. When sent by the client, this
-        method acknowledges one or more messages delivered via the Deliver or
-        Get-Ok methods. When sent by server, this method acknowledges one or
-        more messages published with the Publish method on a channel in
-        confirm mode. The acknowledgement can be for a single message or a
-        set of messages up to and including a specific message.
-
-        :param int delivery_tag: The server-assigned delivery tag
-        :param bool multiple: If set to True, the delivery tag is treated as
-                              "up to and including", so that multiple messages
-                              can be acknowledged with a single method. If set
-                              to False, the delivery tag refers to a single
-                              message. If the multiple field is 1, and the
-                              delivery tag is zero, this indicates
-                              acknowledgement of all outstanding messages.
-        """
-        if not self.is_open:
-            raise exceptions.ChannelClosed()
-        return self._send_method(spec.Basic.Ack(delivery_tag, multiple))
-
-    def basic_cancel(self, callback=None, consumer_tag='', nowait=False):
-        """This method cancels a consumer. This does not affect already
-        delivered messages, but it does mean the server will not send any more
-        messages for that consumer. The client may receive an arbitrary number
-        of messages in between sending the cancel method and receiving the
-        cancel-ok reply. It may also be sent from the server to the client in
-        the event of the consumer being unexpectedly cancelled (i.e. cancelled
-        for any reason other than the server receiving the corresponding
-        basic.cancel from the client). This allows clients to be notified of
-        the loss of consumers due to events such as queue deletion.
-
-        :param method callback: Method to call for a Basic.CancelOk response
-        :param str consumer_tag: Identifier for the consumer
-        :param bool nowait: Do not expect a Basic.CancelOk response
-        :raises: ValueError
-
-        """
-        self._validate_channel_and_callback(callback)
-        if consumer_tag not in self.consumer_tags:
-            return
-        if callback:
-            if nowait is True:
-                raise ValueError('Can not pass a callback if nowait is True')
-            self.callbacks.add(self.channel_number, spec.Basic.CancelOk,
-                               callback)
-        self._cancelled.add(consumer_tag)
-        self._rpc(spec.Basic.Cancel(consumer_tag=consumer_tag,
-                                    nowait=nowait), self._on_cancelok,
-                  [(spec.Basic.CancelOk, {'consumer_tag': consumer_tag})] if
-                  nowait is False else [])
-
     def basic_consume(self, consumer_callback,
                       queue='',
                       no_ack=False,
@@ -410,24 +358,6 @@ class Channel(object):
         return self._rpc(spec.Basic.Recover(requeue), callback,
                          [spec.Basic.RecoverOk])
 
-    def close(self, reply_code=0, reply_text="Normal Shutdown"):
-        """Will invoke a clean shutdown of the channel with the AMQP Broker.
-
-        :param int reply_code: The reply code to close the channel with
-        :param str reply_text: The reply text to close the channel with
-
-        """
-        if not self.is_open:
-            raise exceptions.ChannelClosed()
-        LOGGER.info('Channel.close(%s, %s)', reply_code, reply_text)
-        if self._consumers:
-            LOGGER.debug('Cancelling %i consumers', len(self._consumers))
-            for consumer_tag in dictkeys(self._consumers):
-                self.basic_cancel(consumer_tag=consumer_tag)
-        self._set_state(self.CLOSING)
-        self._rpc(spec.Channel.Close(reply_code, reply_text, 0, 0),
-                  self._on_closeok, [spec.Channel.CloseOk])
-
     def confirm_delivery(self, callback=None, nowait=False):
         """Turn on Confirm mode in the channel. Pass in a callback to be
         notified by the Broker when a message has been confirmed as received or
@@ -467,32 +397,6 @@ class Channel(object):
 
         """
         return dictkeys(self._consumers)
-
-    def exchange_bind(self,
-                      callback=None,
-                      destination=None,
-                      source=None,
-                      routing_key='',
-                      nowait=False,
-                      arguments=None):
-        """Bind an exchange to another exchange.
-
-        :param method callback: The method to call on Exchange.BindOk
-        :param destination: The destination exchange to bind
-        :type destination: str or unicode
-        :param source: The source exchange to bind to
-        :type source: str or unicode
-        :param routing_key: The routing key to bind on
-        :type routing_key: str or unicode
-        :param bool nowait: Do not wait for an Exchange.BindOk
-        :param dict arguments: Custom key/value pair arguments for the binding
-
-        """
-        self._validate_channel_and_callback(callback)
-        return self._rpc(spec.Exchange.Bind(0, destination, source, routing_key,
-                                            nowait, arguments or dict()),
-                         callback, [spec.Exchange.BindOk] if nowait is False
-                         else [])
 
     def exchange_declare(self,
                          callback=None,
@@ -586,23 +490,6 @@ class Channel(object):
                                               routing_key, nowait, arguments),
                          callback, [spec.Exchange.UnbindOk] if nowait is False
                          else [])
-
-    def flow(self, callback, active):
-        """Turn Channel flow control off and on. Pass a callback to be notified
-        of the response from the server. active is a bool. Callback should
-        expect a bool in response indicating channel flow state. For more
-        information, please reference:
-
-        http://www.rabbitmq.com/amqp-0-9-1-reference.html#channel.flow
-
-        :param method callback: The callback method
-        :param bool active: Turn flow on or off
-
-        """
-        self._validate_channel_and_callback(callback)
-        self._on_flowok_callback = callback
-        self._rpc(spec.Channel.Flow(active), self._on_flowok,
-                  [spec.Channel.FlowOk])
 
     @property
     def is_closed(self):
@@ -891,10 +778,6 @@ class Channel(object):
         :param pika.amqp_object.Frame frame_value: The frame to deliver
 
         """
-        try:
-            response = self.frame_dispatcher.process(frame_value)
-        except exceptions.UnexpectedFrameError:
-            return self._unexpected_frame(frame_value)
 
         if response:
             if isinstance(response[0].method, spec.Basic.Deliver):
@@ -911,19 +794,6 @@ class Channel(object):
 
         """
         return spec.has_content(method_frame.INDEX)
-
-    def _on_cancel(self, method_frame):
-        """When the broker cancels a consumer, delete it from our internal
-        dictionary.
-
-        :param pika.frame.Method method_frame: The method frame received
-
-        """
-        if method_frame.method.consumer_tag in self._cancelled:
-            # User-initiated cancel is waiting for Cancel-ok
-            return
-
-        self._cleanup_consumer_ref(method_frame.method.consumer_tag)
 
     def _on_cancelok(self, method_frame):
         """Called in response to a frame from the Broker when the
@@ -986,16 +856,6 @@ class Channel(object):
             self._consumers[consumer_tag](*self._get_pending_msg(consumer_tag))
         self._consumers[consumer_tag](self, method_frame.method,
                                       header_frame.properties, body)
-
-    def _on_eventok(self, method_frame):
-        """Generic events that returned ok that may have internal callbacks.
-        We keep a list of what we've yet to implement so that we don't silently
-        drain events that we don't support.
-
-        :param pika.frame.Method method_frame: The method frame received
-
-        """
-        LOGGER.debug('Discarding frame %r', method_frame)
 
     def _on_flow(self, method_frame_unused):
         """Called if the server sends a Channel.Flow frame.
