@@ -633,6 +633,9 @@ class Channel(object):
 
     def open(self):
         """Open the channel"""
+        if not self.is_closed:
+            raise exceptions.ChannelClosed()
+    
         self._set_state(self.OPENING)
         self._add_callbacks()
         self._rpc(spec.Channel.Open(), self._on_openok, [spec.Channel.OpenOk])
