@@ -1092,8 +1092,6 @@ class Channel(object):
         """
         LOGGER.debug('%i blocked frames', len(self._blocked))
         self._blocking = None
-        while self._blocked and self._blocking is None:
-            self._rpc(*self._blocked.popleft())
 
     def _rpc(self, method_frame, callback=None, acceptable_replies=None):
         """Make a syncronous channel RPC call for a synchronous method frame. If
